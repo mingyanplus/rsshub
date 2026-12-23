@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"rss-ai/internal/config"
+	"rss-ai/internal/database"
 )
 
 func TestHealthEndpoint(t *testing.T) {
@@ -278,5 +281,92 @@ func TestFetchModels(t *testing.T) {
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", resp2.StatusCode)
+	}
+}
+
+func TestCleanupDataVectorsAndCache(t *testing.T) {
+	db, err := database.New(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	oldDB := appDB
+	appDB = db
+	defer func() { appDB = oldDB }()
+
+	if _, err := db.Exec("INSERT INTO feeds (title, url) VALUES ('f', 'http://example.com/rss')"); err != nil {
+		t.Fatal(err)
+	}
+	vec := []byte("[0.1,0.2]")
+	oldFetched := time.Now().UTC().AddDate(0, 0, -40).Format("2006-01-02 15:04:05")
+	newFetched := time.Now().UTC().Format("2006-01-02 15:04:05")
+	for _, a := range []struct {
+		link, fetched string
+	}{
+		{"http://example.com/old", oldFetched},
+		{"http://example.com/new", newFetched},
+	} {
+		if _, err := db.Exec(`INSERT INTO articles (feed_id, title, link, fetched_at, embedding, summary_embedding)
+			VALUES (1, ?, ?, ?, ?, ?)`, a.link, a.link, a.fetched, vec, vec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().Unix()
+	if _, err := db.Exec(`INSERT INTO llm_cache (key_hash, result, model, task_type, created_at, expires_at)
+		VALUES ('expired', '[0.1]', '', '', ?, ?), ('fresh', '[0.2]', '', '', ?, ?)`,
+		now-7200, now-3600, now, now+3600); err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/data/cleanup", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		CleanupData(rec, req)
+		return rec
+	}
+
+	count := func(query string) int {
+		var n int
+		if err := db.SQL().QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// 非法 days 必须拒绝，不拼进 SQL
+	if rec := call(url.Values{"type": {"old_articles"}, "days": {"30; DROP TABLE articles"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid days status = %d, want 400", rec.Code)
+	}
+
+	// 清理 30 天前的文章：行与两个向量列一并删除，过期缓存清理、未过期保留
+	if rec := call(url.Values{"type": {"old_articles"}, "days": {"30"}}); rec.Code != http.StatusOK {
+		t.Fatalf("old_articles status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := count("SELECT COUNT(*) FROM articles"); got != 1 {
+		t.Fatalf("articles left = %d, want 1", got)
+	}
+	if got := count("SELECT COUNT(embedding) FROM articles"); got != 1 {
+		t.Fatalf("embedding left = %d, want 1", got)
+	}
+	if got := count("SELECT COUNT(summary_embedding) FROM articles"); got != 1 {
+		t.Fatalf("summary_embedding left = %d, want 1", got)
+	}
+	if got := count("SELECT COUNT(*) FROM llm_cache WHERE key_hash='expired'"); got != 0 {
+		t.Fatalf("expired cache left = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM llm_cache WHERE key_hash='fresh'"); got != 1 {
+		t.Fatalf("fresh cache left = %d, want 1", got)
+	}
+
+	// 清理向量缓存：两个向量列都要清空
+	if rec := call(url.Values{"type": {"embeddings"}}); rec.Code != http.StatusOK {
+		t.Fatalf("embeddings status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := count("SELECT COUNT(embedding) FROM articles"); got != 0 {
+		t.Fatalf("embedding after clear = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(summary_embedding) FROM articles"); got != 0 {
+		t.Fatalf("summary_embedding after clear = %d, want 0", got)
 	}
 }

@@ -166,7 +166,7 @@
             <div class="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
                 <div>
                     <h4 class="font-medium text-gray-900">清理旧文章</h4>
-                    <p class="text-sm text-gray-500">删除超过指定天数的已读文章</p>
+                    <p class="text-sm text-gray-500">删除超过指定天数的文章（含对应向量）</p>
                 </div>
                 <div class="flex items-center gap-2">
                     <select id="cleanup-days" name="days" class="border border-gray-300 rounded-lg px-3 py-2 text-sm">
@@ -206,7 +206,7 @@
             <div class="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
                 <div>
                     <h4 class="font-medium text-gray-900">清理向量缓存</h4>
-                    <p class="text-sm text-gray-500">清除所有文章的向量嵌入数据</p>
+                    <p class="text-sm text-gray-500">清除所有文章向量、总结向量及过期的向量接口缓存</p>
                     <p class="text-xs text-gray-400 mt-1">清除后下次处理时会重新生成</p>
                 </div>
                 <button hx-post="/api/data/cleanup"

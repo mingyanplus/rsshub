@@ -94,6 +94,11 @@ func NewAnalyzer(llmCfg *config.LLMConfig, embCfg *config.EmbeddingConfig, rateL
 	return a
 }
 
+// CleanExpiredCache 清理过期的 LLM/Embedding 响应缓存（含向量结果）
+func (a *Analyzer) CleanExpiredCache() (int64, error) {
+	return a.cache.CleanExpired()
+}
+
 // SetRateLimit 设置速率限制
 func (a *Analyzer) SetRateLimit(llmInterval, embInterval time.Duration) {
 	a.llmRateLimit = llmInterval

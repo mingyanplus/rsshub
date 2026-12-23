@@ -326,6 +326,9 @@ func startScheduler(db *database.DB, cfg *config.Config, reportGen *processor.Re
 			// 初始处理待分析文章
 			logger.Debug("Initial AI processing...")
 			processPendingArticles(db)
+
+			// 清理启动前积压的过期 LLM/Embedding 缓存
+			cleanExpiredLLMCache(analyzer)
 		}()
 
 		for {
@@ -425,7 +428,7 @@ func startScheduler(db *database.DB, cfg *config.Config, reportGen *processor.Re
 				go autoPauseInactiveEvents(db, 7) // 7天无更新自动暂停
 
 			case <-interestDecayTicker.C:
-				// 兴趣簇每日衰减与淘汰（推荐方案 §3.2）+ 通道跳过惩罚（§7.2）
+				// 兴趣簇每日衰减与淘汰（推荐方案 §3.2）+ 通道跳过惩罚（§7.2）+ 过期缓存清理
 				logger.Debug("Running interest profile decay...")
 				go func() {
 					if err := interestProfile.ApplyDailyDecay(); err != nil {
@@ -434,6 +437,7 @@ func startScheduler(db *database.DB, cfg *config.Config, reportGen *processor.Re
 					if err := processor.NewRecommender(db, interestProfile).ApplyChannelSkipPenalty(); err != nil {
 						logger.Error("通道跳过惩罚失败: %v", err)
 					}
+					cleanExpiredLLMCache(analyzer)
 				}()
 
 			case <-metricsWeeklyTicker.C:
@@ -455,6 +459,19 @@ func startScheduler(db *database.DB, cfg *config.Config, reportGen *processor.Re
 
 	return func() {
 		close(stopChan)
+	}
+}
+
+// cleanExpiredLLMCache 清理过期 LLM/Embedding 响应缓存（含向量结果）
+func cleanExpiredLLMCache(analyzer *ai.Analyzer) {
+	if analyzer == nil {
+		return
+	}
+	n, err := analyzer.CleanExpiredCache()
+	if err != nil {
+		logger.Error("清理过期 LLM 缓存失败: %v", err)
+	} else if n > 0 {
+		logger.Info("已清理 %d 条过期 LLM/Embedding 缓存", n)
 	}
 }
 

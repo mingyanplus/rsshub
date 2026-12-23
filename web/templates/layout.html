@@ -321,9 +321,28 @@
         // 初始化时处理
         setExternalLinksTarget();
 
+        // 正文预览容器（媒体自适应与图片 Lightbox 共用）
+        const PREVIEW_SCOPE = '#preview-body, .report-content, #topic-preview, #topic-modal-content, #article-modal-content';
+        // 正文媒体自适应：带 width/height 属性的嵌入框按原比例缩放，避免只收窄宽度导致画面拉伸
+        function normalizePreviewMedia() {
+            document.querySelectorAll(PREVIEW_SCOPE).forEach(scope => {
+                scope.querySelectorAll('img, video, iframe, embed, object').forEach(el => {
+                    if (el.tagName === 'IMG' && !el.referrerPolicy) el.referrerPolicy = 'no-referrer';
+                    const w = Number(el.getAttribute('width'));
+                    const h = Number(el.getAttribute('height'));
+                    if (w > 0 && h > 0 && el.tagName !== 'IMG') {
+                        el.style.aspectRatio = `${w} / ${h}`;
+                        el.style.height = 'auto';
+                    }
+                });
+            });
+        }
+        normalizePreviewMedia();
+
         // 监听 DOM 变化，处理动态加载的内容
         const linkObserver = new MutationObserver(() => {
             setExternalLinksTarget();
+            normalizePreviewMedia();
         });
         linkObserver.observe(document.body, { childList: true, subtree: true });
     </script>
@@ -349,7 +368,6 @@
         stage.appendChild(lbImg);
 
         // 正文图片容器：文章预览 / 关注页预览 / 日报预览 / 话题预览与详情
-        const SCOPE = '#preview-body, .report-content, #topic-preview, #topic-modal-content';
         const ZOOMS = [0, 0.5, 0.75, 1, 1.5, 2, 3, 5]; // 0 = 适应窗口
         let list = [], idx = 0, zoom = 0, tx = 0, ty = 0;
 
@@ -398,7 +416,7 @@
         document.addEventListener('click', (e) => {
             const t = e.target;
             if (!t || t.tagName !== 'IMG' || t.closest('#img-lightbox')) return;
-            const scope = t.closest(SCOPE);
+            const scope = t.closest(PREVIEW_SCOPE);
             if (!scope) return;
             e.preventDefault();
             e.stopPropagation();
@@ -477,18 +495,50 @@
 {{/* preview-body-styles 文章预览正文排版（多页共用，各页 style 块内引用） */}}
 {{define "preview-body-styles"}}
 #preview-body {
+    min-width: 0;
+    max-width: 100%;
     line-height: 1.9;
+    overflow-wrap: anywhere; /* 超长 URL/连续串不撑破容器 */
 }
 #preview-body p {
     margin-top: 1.5em;
     margin-bottom: 1.5em;
 }
 /* 正文内嵌 HTML 的常规排版（覆盖来源站残缺样式，色板与全局报纸风一致） */
+/* 来源站常带内联 width/max-width/height，用 !important 强制收敛到预览容器宽度 */
+#preview-body img,
+#preview-body picture,
+#preview-body figure,
+#preview-body video,
+#preview-body iframe,
+#preview-body embed,
+#preview-body object,
+#preview-body svg,
+#preview-body canvas,
+#preview-body table,
+#preview-body pre {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+}
+#preview-body img,
+#preview-body video,
+#preview-body svg,
+#preview-body canvas {
+    height: auto !important;
+}
 #preview-body img {
-    max-width: 100%;
-    height: auto;
+    display: block;
     border-radius: 4px;
-    margin: 0.5em 0;
+    margin: 0.5em auto;
+    cursor: zoom-in;
+}
+#preview-body video,
+#preview-body iframe,
+#preview-body embed,
+#preview-body object {
+    display: block;
+    margin: 1em auto;
 }
 #preview-body table {
     display: block;

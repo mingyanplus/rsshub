@@ -103,7 +103,7 @@
 
     <!-- 右栏：文章预览（桌面 sticky 面板；手机底部弹窗，同一 DOM 响应式切换） -->
     <div id="preview-col"
-         class="hidden fixed inset-0 z-40 bg-black/50 items-end
+         class="hidden fixed inset-0 z-40 bg-black/50 items-end min-w-0
                 lg:static lg:z-auto lg:block lg:bg-transparent">
         <div id="article-preview"
              class="bg-white w-full max-h-[88vh] rounded-t-2xl shadow-xl overflow-y-auto
@@ -155,7 +155,7 @@
                     </div>
                 </div>
                 <!-- 文章正文 -->
-                <div id="preview-scroll" class="p-6">
+                <div id="preview-scroll" class="p-6 min-w-0">
                     <div id="translate-toggle-container" class="hidden mb-3">
                         <button id="translate-toggle" onclick="toggleTranslation()" class="text-sm bg-green-100 text-green-700 px-3 py-1 rounded hover:bg-green-200 transition cursor-pointer">
                             查看中文翻译

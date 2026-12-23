@@ -6283,15 +6283,23 @@ func CleanupData(w http.ResponseWriter, r *http.Request) {
 		if days == "" {
 			days = "30"
 		}
-		res, err := appDB.Exec(fmt.Sprintf("DELETE FROM articles WHERE fetched_at < datetime('now', '-%s days')", days))
+		daysInt, err := strconv.Atoi(days)
+		if err != nil || daysInt < 1 || daysInt > 3650 {
+			http.Error(w, "无效的天数", http.StatusBadRequest)
+			return
+		}
+		// 向量存放在 articles 行的 embedding / summary_embedding 列，删行即同步删除
+		res, err := appDB.Exec("DELETE FROM articles WHERE fetched_at < datetime('now', ?)", fmt.Sprintf("-%d days", daysInt))
 		if err != nil {
 			http.Error(w, "Failed to delete old articles: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		affected, _ := res.RowsAffected()
+		// 顺带清理已过期的 LLM/Embedding 响应缓存（与文章行无关联）
+		appDB.Exec("DELETE FROM llm_cache WHERE expires_at < ?", time.Now().Unix())
 		result = map[string]interface{}{
 			"success": true,
-			"message": fmt.Sprintf("已删除 %d 天前的 %d 篇文章", parseInt(days, 30), affected),
+			"message": fmt.Sprintf("已删除 %d 天前的 %d 篇文章（含对应向量）", daysInt, affected),
 		}
 
 	case "ad_articles":
@@ -6307,14 +6315,15 @@ func CleanupData(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case "embeddings":
-		_, err := appDB.Exec("UPDATE articles SET embedding = NULL")
+		_, err := appDB.Exec("UPDATE articles SET embedding = NULL, summary_embedding = NULL")
 		if err != nil {
 			http.Error(w, "Failed to clear embeddings: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		appDB.Exec("DELETE FROM llm_cache WHERE expires_at < ?", time.Now().Unix())
 		result = map[string]interface{}{
 			"success": true,
-			"message": "已清理所有向量缓存",
+			"message": "已清理所有文章向量与总结向量缓存",
 		}
 
 	case "failed_notifications":
@@ -6334,6 +6343,11 @@ func CleanupData(w http.ResponseWriter, r *http.Request) {
 			"success": true,
 			"message": "清理完成",
 		}
+	}
+
+	// 文章删除后话题关联行已级联删除，同步失效聚合器内存缓存，避免展示旧话题
+	if appTopicAggregator != nil {
+		appTopicAggregator.Invalidate()
 	}
 
 	// 返回 HTML 格式供 HTMX 渲染
